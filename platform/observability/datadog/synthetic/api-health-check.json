@@ -1,0 +1,70 @@
+{
+  "name": "[primary-markets][dev] API Gateway health check (synthetic)",
+  "type": "api",
+  "subtype": "http",
+  "status": "live",
+  "config": {
+    "request": {
+      "method": "GET",
+      "url": "https://api.primary-markets-dev.internal/health",
+      "timeout": 10,
+      "headers": {
+        "Accept": "application/json",
+        "X-Synthetic-Monitor": "datadog-synthetic"
+      },
+      "body": null
+    },
+    "assertions": [
+      {
+        "type": "statusCode",
+        "operator": "is",
+        "target": 200
+      },
+      {
+        "type": "responseTime",
+        "operator": "lessThan",
+        "target": 500
+      },
+      {
+        "type": "body",
+        "operator": "contains",
+        "target": "\"status\":\"ok\""
+      },
+      {
+        "type": "header",
+        "property": "content-type",
+        "operator": "contains",
+        "target": "application/json"
+      }
+    ]
+  },
+  "locations": [
+    "aws:eu-central-1",
+    "aws:eu-west-1"
+  ],
+  "options": {
+    "tick_every": 60,
+    "min_failure_duration": 120,
+    "min_location_failed": 1,
+    "retry": {
+      "count": 1,
+      "interval": 300
+    },
+    "monitor_options": {
+      "renotify_interval": 30,
+      "include_tags": true
+    },
+    "follow_redirects": true,
+    "allow_insecure": false,
+    "http_version": "http1"
+  },
+  "message": "## API Gateway Health Check Failing\n\nThe Datadog synthetic test for `/health` on `api.primary-markets-dev.internal` is failing from **{{location.name}}**.\n\nThis check runs every 60 seconds from eu-central-1 and eu-west-1. It fails if:\n- HTTP status is not 200\n- Response time exceeds 500ms\n- Response body does not contain `\"status\":\"ok\"`\n\n**This fires before user-facing error monitors in most outage scenarios.**\n\n### Triage\n\n```bash\n# Check api-gateway pod health\nkubectl -n primary-markets get pods -l app=api-gateway\n\n# Check if /health endpoint is responding\nkubectl -n primary-markets port-forward svc/api-gateway 8080:80 &\ncurl -v http://localhost:8080/health\n\n# Check ingress\nkubectl -n primary-markets get ingress\nkubectl -n primary-markets describe ingress api-gateway-ingress\n\n# Check ALB target health in AWS console\naws elbv2 describe-target-health \\\n  --target-group-arn $(aws elbv2 describe-target-groups \\\n    --query 'TargetGroups[?contains(TargetGroupName, `primary-markets`)].TargetGroupArn' \\\n    --output text)\n```\n\n**Runbook:** docs/sre-ops/runbooks/rb-002-api-5xx.md\n\n@pagerduty-primary-markets-sev2 @slack-platform-alerts",
+  "tags": [
+    "project:primary-markets",
+    "env:dev",
+    "service:api-gateway",
+    "monitor-type:synthetic",
+    "severity:sev2",
+    "runbook:rb-002"
+  ]
+}

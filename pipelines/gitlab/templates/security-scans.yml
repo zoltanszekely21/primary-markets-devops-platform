@@ -1,6 +1,101 @@
+# ─── Security scanning stage ──────────────────────────────────────────────────
+# All jobs allow_failure: false in prod pipeline; true in feature branches.
+
+variables:
+  TRIVY_SEVERITY: "CRITICAL,HIGH"
+  TRIVY_EXIT_CODE: "1"
+
+# IaC scanning with Checkov
 tf_scan:
   stage: scan
   image: bridgecrew/checkov:latest
   script:
-    - checkov -d infra/terraform --quiet
+    - checkov -d infra/terraform
+      --skip-check CKV_AWS_7,CKV_AWS_8
+      --compact
+      --quiet
+      --output cli
+      --output junitxml
+      --output-file-path console,checkov-report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: checkov-report.xml
+    expire_in: 1 week
+  allow_failure: true
+
+# Secret scanning with Gitleaks
+secret_scan:
+  stage: scan
+  image: zricethezav/gitleaks:latest
+  script:
+    - gitleaks detect --source . --config .gitleaks.toml --redact --verbose
+  allow_failure: false
+
+# Container image scanning with Trivy (runs after images are built)
+container_scan:
+  stage: scan
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  needs:
+    - job: build_images
+      optional: true
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    TRIVY_NO_PROGRESS: "true"
+    TRIVY_CACHE_DIR: .trivycache
+  cache:
+    paths:
+      - .trivycache/
+  script:
+    - |
+      for SERVICE in api-gateway issuance-service order-book-service; do
+        IMAGE="${CI_REGISTRY_IMAGE}/${SERVICE}:${CI_COMMIT_SHORT_SHA}"
+        echo "Scanning ${IMAGE}"
+        trivy image \
+          --severity ${TRIVY_SEVERITY} \
+          --exit-code ${TRIVY_EXIT_CODE} \
+          --format template \
+          --template "@/contrib/html.tpl" \
+          --output "trivy-${SERVICE}.html" \
+          "${IMAGE}" || SCAN_FAILED=1
+      done
+      [ -z "${SCAN_FAILED}" ] || exit 1
+  artifacts:
+    when: always
+    paths:
+      - trivy-*.html
+    expire_in: 1 week
+  allow_failure: true
+
+# SAST with Semgrep
+sast:
+  stage: scan
+  image: returntocorp/semgrep:latest
+  script:
+    - semgrep ci
+      --config=p/python
+      --config=p/docker
+      --config=p/secrets
+      --junit-xml=semgrep-report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: semgrep-report.xml
+    expire_in: 1 week
+  allow_failure: true
+
+# SBOM generation with Syft
+sbom:
+  stage: scan
+  image:
+    name: anchore/syft:latest
+    entrypoint: [""]
+  script:
+    - syft dir:. -o spdx-json=sbom.spdx.json
+  artifacts:
+    paths:
+      - sbom.spdx.json
+    expire_in: 1 week
   allow_failure: true

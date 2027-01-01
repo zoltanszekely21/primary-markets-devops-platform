@@ -1,0 +1,44 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api-gateway-pdb
+  namespace: primary-markets
+  labels:
+    app: api-gateway
+    app.kubernetes.io/name: api-gateway
+    app.kubernetes.io/part-of: primary-markets
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: api-gateway
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: issuance-service-pdb
+  namespace: primary-markets
+  labels:
+    app: issuance-service
+    app.kubernetes.io/name: issuance-service
+    app.kubernetes.io/part-of: primary-markets
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: issuance-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-book-service-pdb
+  namespace: primary-markets
+  labels:
+    app: order-book-service
+    app.kubernetes.io/name: order-book-service
+    app.kubernetes.io/part-of: primary-markets
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: order-book-service

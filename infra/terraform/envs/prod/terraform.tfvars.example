@@ -1,0 +1,4 @@
+aws_region         = "eu-central-1"
+project            = "primary-markets"
+environment        = "prod"
+kubernetes_version = "1.29"

@@ -1,12 +1,29 @@
 {
-  "name": "[primary-markets][dev] Pod crashlooping",
+  "name": "[primary-markets][{{env.name}}] Pod CrashLoopBackOff",
   "type": "metric alert",
-  "query": "max(last_5m):kubernetes_state.container.status_report.count.waiting{reason:crashloopbackoff,env:dev} > 0",
-  "message": "One or more containers are crashlooping.\n\nCheck: kubectl -n primary-markets get pods\nRunbook: docs/sre-ops/runbooks/rb-004-rollback.md (to be added next)",
-  "tags": ["project:primary-markets", "env:dev", "severity:sev2"],
+  "query": "change(sum(last_5m),last_5m):sum:kubernetes_state.container.restarts{kube_namespace:primary-markets,env:dev} by {pod_name} > 5",
+  "message": "## Pod CrashLoopBackOff\n\nPod **{{pod_name.name}}** has restarted **{{value}} times** in the last 5 minutes.\n\n**Namespace:** primary-markets\n**Environment:** {{env.name}}\n\n**Impact:** Depends on the service and how many replicas remain healthy. Check whether the pod belongs to api-gateway (high impact), issuance-service (high impact), or order-book-service.\n\n### Immediate Triage\n\n```bash\n# Get exit code and reason\nkubectl -n primary-markets describe pod {{pod_name.name}} | grep -A8 'Last State:'\n\n# Logs from previous (crashed) container\nkubectl -n primary-markets logs {{pod_name.name}} --previous --tail=100\n\n# Current pod events\nkubectl -n primary-markets describe pod {{pod_name.name}} | grep -A20 'Events:'\n```\n\n### Common exit codes\n- **Exit 1:** Application error — check logs for exception\n- **Exit 137:** OOMKilled — increase memory limit\n- **Exit 143:** SIGTERM — check liveness probe settings\n\n### Recovery\n\n```bash\n# If bad deploy:\nhelm rollback <service-name> -n primary-markets\n\n# If OOM:\nkubectl -n primary-markets set resources deploy/<name> --limits=memory=1Gi\n\n# Force restart:\nkubectl -n primary-markets rollout restart deploy/<service-name>\n```\n\n**Runbook:** docs/sre-ops/runbooks/rb-003-pod-crashloop.md\n\n@pagerduty-primary-markets-sev2 @slack-platform-alerts",
+  "tags": [
+    "project:primary-markets",
+    "env:dev",
+    "severity:sev2",
+    "runbook:rb-003",
+    "component:kubernetes"
+  ],
   "options": {
-    "thresholds": { "critical": 0 },
+    "thresholds": {
+      "critical": 5,
+      "warning": 3,
+      "critical_recovery": 2,
+      "warning_recovery": 1
+    },
     "notify_no_data": false,
-    "include_tags": true
+    "evaluation_delay": 60,
+    "renotify_interval": 30,
+    "renotify_statuses": ["alert"],
+    "include_tags": true,
+    "require_full_window": false,
+    "new_group_delay": 60,
+    "notify_audit": false
   }
 }

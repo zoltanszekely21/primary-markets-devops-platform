@@ -1,0 +1,32 @@
+{
+  "name": "[primary-markets][{{env.name}}] Issuance PENDING queue depth high",
+  "type": "metric alert",
+  "query": "avg(last_15m):avg:primary_markets.issuance.pending_count{env:dev,service:issuance-service} > 50",
+  "message": "## Issuance PENDING Queue Depth High\n\nThere are **{{value}} issuances** stuck in PENDING state for more than 15 minutes in environment `{{env.name}}`.\n\n**Warning: 20 | Critical: 50**\n\nThis indicates the issuance-service is not processing state transitions. Possible causes:\n- issuance-service pods are unhealthy or not running\n- order-book-service is unavailable (prevents BOOK_BUILDING transitions)\n- Database connectivity issues preventing state updates\n- A deployment has introduced a bug in the state machine\n\n### Triage\n\n```bash\n# Check PENDING issuances via API\ncurl -H \"Authorization: Bearer $INTERNAL_TOKEN\" \\\n  https://api.primary-markets-{{env.name}}.internal/issuances?status=PENDING | jq length\n\n# Check issuance-service health\nkubectl -n primary-markets get pods -l app=issuance-service\nkubectl -n primary-markets logs deploy/issuance-service --tail=200 | jq 'select(.level==\"error\")'\n\n# Check order-book-service\nkubectl -n primary-markets get pods -l app=order-book-service\nkubectl -n primary-markets logs deploy/order-book-service --tail=100 | jq 'select(.level==\"error\")'\n\n# Check for DB connectivity\nkubectl -n primary-markets exec -it deploy/issuance-service -- \\\n  psql \"$DATABASE_URL\" -c 'SELECT now();'\n```\n\n### Check for stuck issuances in database\n\n```sql\nSELECT id, status, created_at, updated_at,\n       age(now(), updated_at) AS time_since_update\nFROM issuances\nWHERE status = 'PENDING'\n  AND updated_at < now() - interval '15 minutes'\nORDER BY updated_at ASC\nLIMIT 10;\n```\n\n### If issuance-service is healthy but not processing\n\n```bash\n# Rolling restart to clear any in-memory state\nkubectl -n primary-markets rollout restart deploy/issuance-service\n```\n\n**Runbook:** docs/sre-ops/runbooks/rb-004-rds-connections.md (check DB first)\n**Related:** docs/sre-ops/runbooks/rb-003-pod-crashloop.md (check pod health)\n\n@slack-platform-alerts",
+  "tags": [
+    "project:primary-markets",
+    "env:dev",
+    "service:issuance-service",
+    "severity:sev2",
+    "component:business-logic",
+    "runbook:rb-004"
+  ],
+  "options": {
+    "thresholds": {
+      "critical": 50,
+      "warning": 20,
+      "critical_recovery": 30,
+      "warning_recovery": 10
+    },
+    "notify_no_data": false,
+    "evaluation_delay": 120,
+    "renotify_interval": 60,
+    "renotify_statuses": ["alert", "warn"],
+    "include_tags": true,
+    "require_full_window": true,
+    "new_group_delay": 120,
+    "notify_audit": false,
+    "timeout_h": 4,
+    "_metric_note": "primary_markets.issuance.pending_count is a custom gauge emitted by issuance-service every 60 seconds via DogStatsD. It counts issuances in PENDING state with updated_at > 5 minutes ago to avoid alerting on newly created issuances."
+  }
+}

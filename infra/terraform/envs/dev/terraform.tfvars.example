@@ -1,3 +1,5 @@
-aws_region  = "eu-central-1"
-project     = "primary-markets"
-environment = "dev"
+aws_region         = "eu-central-1"
+project            = "primary-markets"
+environment        = "dev"
+kubernetes_version = "1.29"
+# db_password      = "change-me-use-ssm-in-practice"

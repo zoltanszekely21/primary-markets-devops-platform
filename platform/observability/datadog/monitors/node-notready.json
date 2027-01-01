@@ -1,12 +1,30 @@
 {
-  "name": "[primary-markets][dev] Node NotReady",
+  "name": "[primary-markets][{{env.name}}] EKS Node NotReady",
   "type": "metric alert",
-  "query": "max(last_5m):kubernetes_state.node.status{status:not_ready,env:dev} > 0",
-  "message": "One or more nodes are NotReady.\n\nRunbook: docs/sre-ops/runbooks/rb-003-eks-node-notready.md (to be added next)",
-  "tags": ["project:primary-markets", "env:dev", "severity:sev2"],
+  "query": "max(last_5m):sum:kubernetes_state.node.status{condition:ready,status:true,cluster_name:primary-markets-dev-eks} by {node} < 1",
+  "message": "## EKS Node NotReady\n\nOne or more EKS nodes are in **NotReady** state in cluster `primary-markets-{{env.name}}-eks`.\n\n**Node:** {{node.name}}\n**Cluster:** primary-markets-{{env.name}}-eks\n\n**Impact:** Pods on this node may be evicted. If multiple nodes are affected simultaneously, service availability is at risk.\n\n### Immediate Triage\n\n```bash\n# Check all node status\nkubectl get nodes -o wide\n\n# Describe the affected node\nkubectl describe node {{node.name}}\n\n# Check pods on affected node\nkubectl get pods -A --field-selector=spec.nodeName={{node.name}}\n\n# Check node conditions\nkubectl get node {{node.name}} -o jsonpath='{.status.conditions}' | jq .\n```\n\n### If node is unrecoverable, cordon and drain\n\n```bash\nkubectl cordon {{node.name}}\nkubectl drain {{node.name}} --ignore-daemonsets --delete-emptydir-data --timeout=5m\n```\n\nCluster autoscaler will provision a replacement node automatically.\n\n**Runbook:** docs/sre-ops/runbooks/rb-003-pod-crashloop.md\n**Postmortem reference:** docs/sre-ops/incident-postmortems/2026-03-15-eks-node-pressure.md\n\n@pagerduty-primary-markets-sev1 @slack-platform-alerts @slack-incident-response",
+  "tags": [
+    "project:primary-markets",
+    "env:dev",
+    "severity:sev1",
+    "component:infrastructure",
+    "runbook:rb-003"
+  ],
   "options": {
-    "thresholds": { "critical": 0 },
-    "notify_no_data": false,
-    "include_tags": true
+    "thresholds": {
+      "critical": 1
+    },
+    "threshold_windows": {
+      "trigger_window": "last_5m",
+      "recovery_window": "last_5m"
+    },
+    "notify_no_data": true,
+    "no_data_timeframe": 10,
+    "evaluation_delay": 60,
+    "renotify_interval": 15,
+    "renotify_statuses": ["alert"],
+    "include_tags": true,
+    "require_full_window": false,
+    "new_group_delay": 0
   }
 }

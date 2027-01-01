@@ -1,8 +1,113 @@
-deploy_placeholder:
+# ─── Deploy stage ─────────────────────────────────────────────────────────────
+# Uses Helm to upgrade/install services onto EKS.
+# EKS credentials are injected via IRSA / env vars in CI.
+
+.deploy_base:
   stage: deploy
-  image: alpine:3.20
+  image: alpine/helm:3.14.0
+  before_script:
+    - apk add --no-cache aws-cli curl
+    - aws eks update-kubeconfig
+        --region ${AWS_DEFAULT_REGION:-eu-central-1}
+        --name primary-markets-${ENVIRONMENT}-eks
+    - helm repo add datadog https://helm.datadoghq.com
+    - helm repo update
+
+deploy_datadog_agent:
+  extends: .deploy_base
   script:
-    - echo "Deploy will be enabled after EKS + Helm charts exist."
-    - echo "Planned: helm upgrade --install ..."
+    - |
+      helm upgrade --install datadog datadog/datadog \
+        --namespace datadog \
+        --create-namespace \
+        --values platform/observability/datadog/helm-values/${ENVIRONMENT}.yaml \
+        --set datadog.apiKey=${DD_API_KEY} \
+        --atomic \
+        --timeout 5m \
+        --wait
+  environment:
+    name: ${ENVIRONMENT}/datadog
   rules:
-    - when: manual
+    - if: '$CI_COMMIT_BRANCH == "main" && $ENVIRONMENT == "dev"'
+      when: on_success
+    - if: '$ENVIRONMENT == "uat"'
+      when: manual
+    - if: '$ENVIRONMENT == "prod"'
+      when: manual
+      allow_failure: false
+
+deploy_api_gateway:
+  extends: .deploy_base
+  needs:
+    - job: build_api_gateway
+      optional: true
+    - job: terraform_apply
+      optional: true
+  script:
+    - |
+      helm upgrade --install api-gateway ./charts/api-gateway \
+        --namespace primary-markets \
+        --create-namespace \
+        --set image.tag=${CI_COMMIT_SHORT_SHA} \
+        --set image.repository=${ECR_REGISTRY}/primary-markets/api-gateway \
+        --set env.name=${ENVIRONMENT} \
+        --set replicaCount=2 \
+        --atomic \
+        --timeout 5m \
+        --wait
+  environment:
+    name: ${ENVIRONMENT}/api-gateway
+    url: https://api.primary-markets-${ENVIRONMENT}.internal
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $ENVIRONMENT == "dev"'
+      when: on_success
+    - if: '$ENVIRONMENT == "uat"'
+      when: manual
+    - if: '$ENVIRONMENT == "prod"'
+      when: manual
+      allow_failure: false
+
+deploy_issuance_service:
+  extends: .deploy_base
+  needs:
+    - job: build_issuance_service
+      optional: true
+  script:
+    - |
+      helm upgrade --install issuance-service ./charts/issuance-service \
+        --namespace primary-markets \
+        --create-namespace \
+        --set image.tag=${CI_COMMIT_SHORT_SHA} \
+        --set image.repository=${ECR_REGISTRY}/primary-markets/issuance-service \
+        --set env.name=${ENVIRONMENT} \
+        --atomic \
+        --timeout 5m \
+        --wait
+  environment:
+    name: ${ENVIRONMENT}/issuance-service
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $ENVIRONMENT == "dev"'
+      when: on_success
+    - if: '$ENVIRONMENT == "uat"'
+      when: manual
+    - if: '$ENVIRONMENT == "prod"'
+      when: manual
+      allow_failure: false
+
+smoke_test:
+  stage: deploy
+  image: curlimages/curl:8.7.1
+  needs:
+    - deploy_api_gateway
+  script:
+    - |
+      INGRESS_URL="https://api.primary-markets-${ENVIRONMENT}.internal"
+      echo "Smoke testing ${INGRESS_URL}"
+      # Wait for DNS propagation
+      sleep 10
+      curl -sf ${INGRESS_URL}/health | grep '"status":"ok"'
+      curl -sf ${INGRESS_URL}/ready | grep '"status":"ready"'
+      echo "Smoke tests passed"
+  allow_failure: true
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'

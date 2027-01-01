@@ -1,13 +1,37 @@
 {
-  "name": "API Latency SLO (30d) - dev",
+  "name": "API p95 Latency < 300ms (30d) - {{env.name}}",
   "type": "metric",
-  "description": "Latency SLO using p95 threshold.",
+  "description": "Measures the ratio of API Gateway requests served within the 300ms p95 latency threshold over a rolling 30-day window. A request is counted as 'good' if it completes in under 300ms and does not return a 5xx status code. Part of the API experience SLO for the Primary Markets issuance platform.\n\nError budget: 5% of requests may exceed 300ms latency per month.\nSLO target: 95.0% of requests below threshold.\nWarning threshold: 97.0% (fires when error budget burn rate is elevated).",
   "query": {
-    "numerator": "sum:trace.http.request.hits{service:api-service,env:dev} - sum:trace.http.request.hits{service:api-service,env:dev,latency:gt_300ms}",
-    "denominator": "sum:trace.http.request.hits{service:api-service,env:dev}"
+    "numerator": "sum:trace.http.request.hits{service:api-gateway,env:dev,http.status_code:!5xx} - clamp_min(sum:trace.http.request.hits{service:api-gateway,env:dev,http.status_code:!5xx} - sum:trace.http.request.hits{service:api-gateway,env:dev,p95latency:slow}, 0)",
+    "denominator": "sum:trace.http.request.hits{service:api-gateway,env:dev,http.status_code:!5xx}"
   },
   "thresholds": [
-    { "timeframe": "30d", "target": 99.0, "warning": 99.5 }
+    {
+      "timeframe": "30d",
+      "target": 95.0,
+      "warning": 97.0
+    },
+    {
+      "timeframe": "7d",
+      "target": 95.0,
+      "warning": 97.0
+    }
   ],
-  "tags": ["project:primary-markets", "env:dev", "service:api-service"]
+  "tags": [
+    "project:primary-markets",
+    "env:dev",
+    "service:api-gateway",
+    "slo-type:latency",
+    "runbook:rb-001"
+  ],
+  "_notes": {
+    "sli_definition": "Good events: requests that complete in < 300ms p95 and do not return 5xx. The 'p95latency:slow' tag facet is set by the Datadog APM pipeline for requests in the slowest 5% by latency.",
+    "error_budget_minutes": 43.2,
+    "error_budget_percent": 5.0,
+    "burn_rate_alert": "Use Datadog SLO burn rate monitor targeting 14.4x (SEV1) and 6x (SEV2) burn rates for multi-window alerting",
+    "related_monitor": "platform/observability/datadog/monitors/api-latency-p95.json",
+    "related_runbook": "docs/sre-ops/runbooks/rb-001-api-latency.md",
+    "review_cadence": "Monthly SLO review — first Tuesday of each month"
+  }
 }

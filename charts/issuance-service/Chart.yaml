@@ -1,0 +1,11 @@
+apiVersion: v2
+name: issuance-service
+description: Issuance lifecycle service for Primary Markets platform
+type: application
+version: 0.1.0
+appVersion: "latest"
+keywords:
+  - primary-markets
+  - issuance-service
+maintainers:
+  - name: Platform Engineering

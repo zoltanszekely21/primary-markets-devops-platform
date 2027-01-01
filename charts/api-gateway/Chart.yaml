@@ -1,0 +1,13 @@
+apiVersion: v2
+name: api-gateway
+description: API Gateway for Primary Markets issuance platform
+type: application
+version: 0.1.0
+appVersion: "latest"
+keywords:
+  - primary-markets
+  - api-gateway
+  - issuance
+home: https://github.com/zoltanszekely21/primary-markets-devops-platform
+maintainers:
+  - name: Platform Engineering

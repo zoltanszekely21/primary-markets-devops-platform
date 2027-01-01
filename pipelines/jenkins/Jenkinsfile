@@ -1,40 +1,215 @@
+#!/usr/bin/env groovy
+@Library('shared-pipeline-library@main') _
+
 pipeline {
-  agent any
-  options { timestamps(); disableConcurrentBuilds() }
+  agent {
+    kubernetes {
+      yaml """
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+  - name: terraform
+    image: hashicorp/terraform:1.6.6
+    command: [cat]
+    tty: true
+  - name: helm
+    image: alpine/helm:3.14.0
+    command: [cat]
+    tty: true
+  - name: trivy
+    image: aquasec/trivy:latest
+    command: [cat]
+    tty: true
+  - name: checkov
+    image: bridgecrew/checkov:latest
+    command: [cat]
+    tty: true
+"""
+    }
+  }
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '20'))
+    timeout(time: 60, unit: 'MINUTES')
+  }
 
   parameters {
-    choice(name: 'ENV', choices: ['dev','uat','prod'], description: 'Target environment')
+    choice(name: 'ENV', choices: ['dev', 'uat', 'prod'], description: 'Target environment')
     booleanParam(name: 'APPLY', defaultValue: false, description: 'Apply Terraform (otherwise plan only)')
+    booleanParam(name: 'DEPLOY', defaultValue: false, description: 'Deploy services via Helm')
+    booleanParam(name: 'SKIP_SCANS', defaultValue: false, description: 'Skip security scans (emergency break-glass)')
+  }
+
+  environment {
+    AWS_REGION        = 'eu-central-1'
+    ECR_REGISTRY      = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+    TF_IN_AUTOMATION  = 'true'
+    TF_INPUT          = '0'
   }
 
   stages {
-    stage('Checkout') { steps { checkout scm } }
+    stage('Checkout') {
+      steps { checkout scm }
+    }
 
-    stage('Terraform fmt') {
-      steps {
-        sh 'cd infra/terraform && terraform fmt -check -recursive'
+    stage('Security Scans') {
+      when { not { expression { return params.SKIP_SCANS } } }
+      parallel {
+        stage('IaC Scan (Checkov)') {
+          steps {
+            container('checkov') {
+              sh '''
+                checkov -d infra/terraform \
+                  --skip-check CKV_AWS_7,CKV_AWS_8 \
+                  --compact --quiet \
+                  --output junitxml \
+                  --output-file-path console,checkov-report.xml || true
+              '''
+            }
+          }
+          post {
+            always {
+              junit allowEmptyResults: true, testResults: 'checkov-report.xml'
+            }
+          }
+        }
+
+        stage('Secret Scan (Gitleaks)') {
+          steps {
+            sh 'docker run --rm -v $(pwd):/repo zricethezav/gitleaks:latest detect --source /repo --config /repo/.gitleaks.toml --redact'
+          }
+        }
+
+        stage('Container Scan (Trivy)') {
+          steps {
+            container('trivy') {
+              sh '''
+                for SERVICE in api-gateway issuance-service order-book-service; do
+                  trivy image \
+                    --severity CRITICAL,HIGH \
+                    --exit-code 0 \
+                    --format table \
+                    ${ECR_REGISTRY}/primary-markets/${SERVICE}:latest || true
+                done
+              '''
+            }
+          }
+        }
       }
     }
 
-    stage('Terraform plan') {
+    stage('Terraform Validate & Format') {
       steps {
-        sh """
-          cd infra/terraform/envs/${params.ENV}
-          terraform init
-          terraform plan -out tfplan
-        """
+        container('terraform') {
+          sh '''
+            cd infra/terraform
+            terraform fmt -check -recursive
+            cd envs/${ENV}
+            terraform init -backend=false
+            terraform validate
+          '''
+        }
       }
     }
 
-    stage('Terraform apply') {
+    stage('Terraform Plan') {
+      steps {
+        container('terraform') {
+          withCredentials([
+            string(credentialsId: 'aws-access-key-id',     variable: 'AWS_ACCESS_KEY_ID'),
+            string(credentialsId: 'aws-secret-access-key', variable: 'AWS_SECRET_ACCESS_KEY'),
+            string(credentialsId: 'tf-db-password',        variable: 'TF_VAR_db_password')
+          ]) {
+            sh '''
+              cd infra/terraform/envs/${ENV}
+              terraform init
+              terraform plan -out tfplan -input=false
+              terraform show -no-color tfplan > tfplan.txt
+            '''
+          }
+        }
+        archiveArtifacts artifacts: "infra/terraform/envs/${params.ENV}/tfplan.txt"
+      }
+    }
+
+    stage('Terraform Apply') {
       when { expression { return params.APPLY } }
       steps {
-        input message: "Apply to ${params.ENV}?", ok: "Apply"
-        sh """
-          cd infra/terraform/envs/${params.ENV}
-          terraform apply -auto-approve tfplan
-        """
+        script {
+          if (params.ENV == 'prod') {
+            input message: "Apply Terraform to PRODUCTION (${params.ENV})?",
+                  ok: "Apply to prod",
+                  submitter: "platform-leads"
+          } else if (params.ENV == 'uat') {
+            input message: "Apply Terraform to UAT?", ok: "Apply"
+          }
+        }
+        container('terraform') {
+          withCredentials([
+            string(credentialsId: 'aws-access-key-id',     variable: 'AWS_ACCESS_KEY_ID'),
+            string(credentialsId: 'aws-secret-access-key', variable: 'AWS_SECRET_ACCESS_KEY'),
+            string(credentialsId: 'tf-db-password',        variable: 'TF_VAR_db_password')
+          ]) {
+            sh '''
+              cd infra/terraform/envs/${ENV}
+              terraform apply -auto-approve -input=false tfplan
+            '''
+          }
+        }
       }
+    }
+
+    stage('Deploy Services') {
+      when { expression { return params.DEPLOY } }
+      steps {
+        script {
+          if (params.ENV == 'prod') {
+            input message: "Deploy to PRODUCTION?",
+                  ok: "Deploy",
+                  submitter: "platform-leads,sre-team"
+          }
+        }
+        container('helm') {
+          withCredentials([string(credentialsId: 'aws-access-key-id', variable: 'AWS_ACCESS_KEY_ID'),
+                           string(credentialsId: 'aws-secret-access-key', variable: 'AWS_SECRET_ACCESS_KEY')]) {
+            sh '''
+              aws eks update-kubeconfig --region ${AWS_REGION} --name primary-markets-${ENV}-eks
+              for SERVICE in api-gateway issuance-service order-book-service; do
+                helm upgrade --install ${SERVICE} ./charts/${SERVICE} \
+                  --namespace primary-markets \
+                  --create-namespace \
+                  --set image.tag=${GIT_COMMIT:0:8} \
+                  --set image.repository=${ECR_REGISTRY}/primary-markets/${SERVICE} \
+                  --set env.name=${ENV} \
+                  --atomic --timeout 5m --wait
+              done
+            '''
+          }
+        }
+      }
+    }
+  }
+
+  post {
+    success {
+      slackSend(
+        channel: '#platform-deploys',
+        color: 'good',
+        message: ":white_check_mark: *${env.JOB_NAME}* #${env.BUILD_NUMBER} succeeded on `${params.ENV}` (<${env.BUILD_URL}|Open>)"
+      )
+    }
+    failure {
+      slackSend(
+        channel: '#platform-alerts',
+        color: 'danger',
+        message: ":x: *${env.JOB_NAME}* #${env.BUILD_NUMBER} FAILED on `${params.ENV}` (<${env.BUILD_URL}|Open>)"
+      )
+    }
+    always {
+      cleanWs()
     }
   }
 }

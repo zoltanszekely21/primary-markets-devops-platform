@@ -1,0 +1,429 @@
+{
+  "title": "Primary Markets - Infrastructure Health",
+  "description": "Infrastructure health dashboard for the Primary Markets EKS cluster: node count, node memory utilisation, pod restarts, RDS connection count, RDS CPU, and S3 audit bucket size. Used for proactive capacity management and post-incident investigation.",
+  "layout_type": "ordered",
+  "is_read_only": false,
+  "template_variables": [
+    {
+      "name": "env",
+      "prefix": "env",
+      "available_values": ["dev", "staging", "prod"],
+      "default": "dev"
+    }
+  ],
+  "widgets": [
+    {
+      "id": 1,
+      "definition": {
+        "title": "EKS Node Count (Ready)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "query_value",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "query1",
+                "alias": "ready nodes"
+              }
+            ],
+            "queries": [
+              {
+                "name": "query1",
+                "data_source": "metrics",
+                "query": "sum:kubernetes_state.node.status{condition:ready,status:true,cluster_name:primary-markets-$env-eks}",
+                "aggregator": "last"
+              }
+            ],
+            "response_format": "scalar",
+            "conditional_formats": [
+              {
+                "comparator": "<",
+                "value": 2,
+                "palette": "red_on_white"
+              },
+              {
+                "comparator": "<",
+                "value": 3,
+                "palette": "yellow_on_white"
+              },
+              {
+                "comparator": ">=",
+                "value": 3,
+                "palette": "green_on_white"
+              }
+            ]
+          }
+        ],
+        "autoscale": false,
+        "precision": 0,
+        "text_align": "center",
+        "custom_unit": "nodes",
+        "timeseries_background": {
+          "type": "area",
+          "yaxis": { "include_zero": true }
+        }
+      },
+      "layout": { "x": 0, "y": 0, "width": 3, "height": 3 }
+    },
+    {
+      "id": 2,
+      "definition": {
+        "title": "Node Memory Utilisation % (by node)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "used / capacity * 100",
+                "alias": "memory utilisation %"
+              }
+            ],
+            "queries": [
+              {
+                "name": "used",
+                "data_source": "metrics",
+                "query": "avg:kubernetes.memory.usage{cluster_name:primary-markets-$env-eks} by {host}"
+              },
+              {
+                "name": "capacity",
+                "data_source": "metrics",
+                "query": "avg:kubernetes.memory.capacity{cluster_name:primary-markets-$env-eks} by {host}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "cool",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ],
+        "yaxis": {
+          "include_zero": true,
+          "label": "%",
+          "min": "0",
+          "max": "100"
+        },
+        "markers": [
+          {
+            "value": "y = 75",
+            "display_type": "warning dashed",
+            "label": "Warning threshold (75%)"
+          },
+          {
+            "value": "y = 85",
+            "display_type": "error dashed",
+            "label": "Critical threshold (85%)"
+          }
+        ]
+      },
+      "layout": { "x": 3, "y": 0, "width": 9, "height": 3 }
+    },
+    {
+      "id": 3,
+      "definition": {
+        "title": "Pod Restart Count (by pod, primary-markets namespace)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "derivative(query1)",
+                "alias": "restarts / min"
+              }
+            ],
+            "queries": [
+              {
+                "name": "query1",
+                "data_source": "metrics",
+                "query": "sum:kubernetes_state.container.restarts{kube_namespace:primary-markets,env:$env} by {pod_name}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "warm",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "bars"
+          }
+        ],
+        "yaxis": {
+          "include_zero": true,
+          "label": "restarts/min"
+        },
+        "markers": [
+          {
+            "value": "y > 0",
+            "display_type": "warning dashed",
+            "label": "any restart = investigate"
+          }
+        ]
+      },
+      "layout": { "x": 0, "y": 3, "width": 6, "height": 3 }
+    },
+    {
+      "id": 4,
+      "definition": {
+        "title": "Pods in CrashLoop or Error State",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "query_value",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "query1",
+                "alias": "unhealthy pods"
+              }
+            ],
+            "queries": [
+              {
+                "name": "query1",
+                "data_source": "metrics",
+                "query": "sum:kubernetes_state.container.status_report.count.waiting{reason:crashloopbackoff,kube_namespace:primary-markets,env:$env}",
+                "aggregator": "last"
+              }
+            ],
+            "response_format": "scalar",
+            "conditional_formats": [
+              {
+                "comparator": ">",
+                "value": 0,
+                "palette": "red_on_white"
+              },
+              {
+                "comparator": "<=",
+                "value": 0,
+                "palette": "green_on_white"
+              }
+            ]
+          }
+        ],
+        "autoscale": false,
+        "precision": 0,
+        "text_align": "center",
+        "custom_unit": "pods"
+      },
+      "layout": { "x": 6, "y": 3, "width": 3, "height": 3 }
+    },
+    {
+      "id": 5,
+      "definition": {
+        "title": "RDS Connection Count (issuancedb)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "query1",
+                "alias": "active connections"
+              }
+            ],
+            "queries": [
+              {
+                "name": "query1",
+                "data_source": "metrics",
+                "query": "avg:aws.rds.database_connections{dbinstanceidentifier:primary-markets-$env-postgres}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "purple",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ],
+        "yaxis": {
+          "include_zero": true,
+          "label": "connections"
+        },
+        "markers": [
+          {
+            "value": "y = 60",
+            "display_type": "warning dashed",
+            "label": "Warning (60)"
+          },
+          {
+            "value": "y = 80",
+            "display_type": "error dashed",
+            "label": "Critical (80)"
+          },
+          {
+            "value": "y = 170",
+            "display_type": "error solid",
+            "label": "max_connections (t3.medium ~170)"
+          }
+        ]
+      },
+      "layout": { "x": 9, "y": 3, "width": 3, "height": 3 }
+    },
+    {
+      "id": 6,
+      "definition": {
+        "title": "RDS CPU Utilisation % (issuancedb)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "query1",
+                "alias": "CPU %"
+              }
+            ],
+            "queries": [
+              {
+                "name": "query1",
+                "data_source": "metrics",
+                "query": "avg:aws.rds.cpuutilization{dbinstanceidentifier:primary-markets-$env-postgres}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "dog_classic",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "area"
+          }
+        ],
+        "yaxis": {
+          "include_zero": true,
+          "label": "%",
+          "min": "0",
+          "max": "100"
+        },
+        "markers": [
+          {
+            "value": "y = 70",
+            "display_type": "warning dashed",
+            "label": "70% — consider query review"
+          },
+          {
+            "value": "y = 90",
+            "display_type": "error dashed",
+            "label": "90% — DB saturated"
+          }
+        ]
+      },
+      "layout": { "x": 0, "y": 6, "width": 6, "height": 3 }
+    },
+    {
+      "id": 7,
+      "definition": {
+        "title": "S3 Audit Bucket Size (GB)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "query_value",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "query1 / 1000000000",
+                "alias": "bucket size (GB)"
+              }
+            ],
+            "queries": [
+              {
+                "name": "query1",
+                "data_source": "metrics",
+                "query": "sum:aws.s3.bucket_size_bytes{bucketname:pm-$env-audit-logs}",
+                "aggregator": "last"
+              }
+            ],
+            "response_format": "scalar",
+            "conditional_formats": [
+              {
+                "comparator": ">",
+                "value": 500,
+                "palette": "yellow_on_white"
+              },
+              {
+                "comparator": ">",
+                "value": 800,
+                "palette": "red_on_white"
+              },
+              {
+                "comparator": "<=",
+                "value": 500,
+                "palette": "green_on_white"
+              }
+            ]
+          }
+        ],
+        "autoscale": true,
+        "precision": 2,
+        "text_align": "center",
+        "custom_unit": "GB"
+      },
+      "layout": { "x": 6, "y": 6, "width": 3, "height": 3 }
+    },
+    {
+      "id": 8,
+      "definition": {
+        "title": "RDS Free Storage Space (GB)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "query1 / 1000000000",
+                "alias": "free storage (GB)"
+              }
+            ],
+            "queries": [
+              {
+                "name": "query1",
+                "data_source": "metrics",
+                "query": "avg:aws.rds.free_storage_space{dbinstanceidentifier:primary-markets-$env-postgres}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "green",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "area"
+          }
+        ],
+        "yaxis": {
+          "include_zero": true,
+          "label": "GB"
+        },
+        "markers": [
+          {
+            "value": "y = 10",
+            "display_type": "warning dashed",
+            "label": "10 GB — schedule storage review"
+          },
+          {
+            "value": "y = 5",
+            "display_type": "error dashed",
+            "label": "5 GB — urgent: increase storage"
+          }
+        ]
+      },
+      "layout": { "x": 9, "y": 6, "width": 3, "height": 3 }
+    }
+  ],
+  "tags": [
+    "project:primary-markets",
+    "team:platform-engineering",
+    "dashboard-type:infrastructure"
+  ]
+}

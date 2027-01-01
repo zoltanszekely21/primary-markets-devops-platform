@@ -1,0 +1,95 @@
+# ---------------------------------------------------------------------------
+# ServiceAccounts
+# ---------------------------------------------------------------------------
+
+# api-gateway SA – annotated for IRSA (IAM Roles for Service Accounts)
+# to allow future S3 / SSM Parameter Store access without static credentials.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: primary-markets-api
+  namespace: primary-markets
+  labels:
+    app.kubernetes.io/name: primary-markets-api
+    app.kubernetes.io/part-of: primary-markets
+  annotations:
+    # Replace with the actual IAM role ARN created via eksctl / Terraform
+    eks.amazonaws.com/role-arn: "arn:aws:iam::ACCOUNT_ID:role/primary-markets-api-irsa"
+---
+# issuance-service SA
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: primary-markets-issuance
+  namespace: primary-markets
+  labels:
+    app.kubernetes.io/name: primary-markets-issuance
+    app.kubernetes.io/part-of: primary-markets
+---
+# ---------------------------------------------------------------------------
+# Namespace-scoped Role: read-only access to common resources
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: primary-markets-reader
+  namespace: primary-markets
+  labels:
+    app.kubernetes.io/part-of: primary-markets
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "configmaps", "endpoints"]
+    verbs: ["get", "list", "watch"]
+---
+# Bind the reader Role to both application SAs
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: primary-markets-reader-binding
+  namespace: primary-markets
+  labels:
+    app.kubernetes.io/part-of: primary-markets
+subjects:
+  - kind: ServiceAccount
+    name: primary-markets-api
+    namespace: primary-markets
+  - kind: ServiceAccount
+    name: primary-markets-issuance
+    namespace: primary-markets
+roleRef:
+  kind: Role
+  name: primary-markets-reader
+  apiGroup: rbac.authorization.k8s.io
+---
+# ---------------------------------------------------------------------------
+# Cluster-scoped ClusterRole: read nodes + pods for metrics / health dashboards
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: primary-markets-metrics-reader
+  labels:
+    app.kubernetes.io/part-of: primary-markets
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "nodes/metrics", "nodes/stats", "pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list"]
+---
+# Bind the ClusterRole to the api-gateway SA only
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: primary-markets-metrics-reader-binding
+  labels:
+    app.kubernetes.io/part-of: primary-markets
+subjects:
+  - kind: ServiceAccount
+    name: primary-markets-api
+    namespace: primary-markets
+roleRef:
+  kind: ClusterRole
+  name: primary-markets-metrics-reader
+  apiGroup: rbac.authorization.k8s.io

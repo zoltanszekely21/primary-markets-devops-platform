@@ -1,0 +1,57 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: primary-markets-alb
+  namespace: primary-markets
+  labels:
+    app.kubernetes.io/name: primary-markets-alb
+    app.kubernetes.io/part-of: primary-markets
+  annotations:
+    # ALB ingress class
+    kubernetes.io/ingress.class: alb
+    # Internet-facing ALB; use "internal" for private VPC-only exposure
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    # Route traffic directly to pod IPs (requires VPC CNI)
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/backend-protocol: HTTP
+    # Only listen on HTTPS/443; HTTP requests are redirected
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: '443'
+    # ACM certificate – replace with the real ARN
+    alb.ingress.kubernetes.io/certificate-arn: "REPLACE_ME_ACM_ARN"
+    # Health-check configuration used by the ALB target groups
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+    alb.ingress.kubernetes.io/healthcheck-interval-seconds: '15'
+    alb.ingress.kubernetes.io/healthy-threshold-count: '2'
+    alb.ingress.kubernetes.io/unhealthy-threshold-count: '3'
+    # ALB attributes
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=60
+    # Cost-allocation / visibility tags on the ALB resource itself
+    alb.ingress.kubernetes.io/tags: Environment=dev,Project=primary-markets
+spec:
+  rules:
+    - host: api.primary-markets.internal
+      http:
+        paths:
+          - path: /issuance
+            pathType: Prefix
+            backend:
+              service:
+                name: issuance-service
+                port:
+                  number: 80
+          - path: /orderbook
+            pathType: Prefix
+            backend:
+              service:
+                name: order-book-service
+                port:
+                  number: 80
+          # Catch-all – must be last so more-specific prefixes match first
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port:
+                  number: 80
