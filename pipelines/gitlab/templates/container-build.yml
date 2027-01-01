@@ -1,0 +1,70 @@
+# ─── Container build + push stage ────────────────────────────────────────────
+
+.build_base:
+  stage: build
+  image: docker:24-dind
+  services:
+    - docker:24-dind
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - |
+      # Also login to ECR if AWS creds are available
+      if [ -n "${AWS_ACCESS_KEY_ID}" ]; then
+        aws ecr get-login-password --region ${AWS_DEFAULT_REGION:-eu-central-1} | \
+          docker login --username AWS --password-stdin ${ECR_REGISTRY}
+      fi
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_BUILDKIT: "1"
+
+build_api_gateway:
+  extends: .build_base
+  script:
+    - |
+      IMAGE_TAG="${ECR_REGISTRY}/primary-markets/api-gateway:${CI_COMMIT_SHORT_SHA}"
+      IMAGE_LATEST="${ECR_REGISTRY}/primary-markets/api-gateway:${ENVIRONMENT}"
+      docker build
+        --cache-from ${IMAGE_LATEST}
+        --build-arg BUILDKIT_INLINE_CACHE=1
+        --label "git-commit=${CI_COMMIT_SHA}"
+        --label "git-branch=${CI_COMMIT_REF_NAME}"
+        --label "build-date=$(date -Iseconds)"
+        -t ${IMAGE_TAG}
+        -t ${IMAGE_LATEST}
+        services/api-gateway/
+      docker push ${IMAGE_TAG}
+      docker push ${IMAGE_LATEST}
+      echo "IMAGE_TAG=${IMAGE_TAG}" >> build.env
+  artifacts:
+    reports:
+      dotenv: build.env
+
+build_issuance_service:
+  extends: .build_base
+  script:
+    - |
+      IMAGE_TAG="${ECR_REGISTRY}/primary-markets/issuance-service:${CI_COMMIT_SHORT_SHA}"
+      IMAGE_LATEST="${ECR_REGISTRY}/primary-markets/issuance-service:${ENVIRONMENT}"
+      docker build
+        --cache-from ${IMAGE_LATEST}
+        --build-arg BUILDKIT_INLINE_CACHE=1
+        --label "git-commit=${CI_COMMIT_SHA}"
+        -t ${IMAGE_TAG} -t ${IMAGE_LATEST}
+        services/issuance-service/
+      docker push ${IMAGE_TAG}
+      docker push ${IMAGE_LATEST}
+
+build_order_book_service:
+  extends: .build_base
+  script:
+    - |
+      IMAGE_TAG="${ECR_REGISTRY}/primary-markets/order-book-service:${CI_COMMIT_SHORT_SHA}"
+      IMAGE_LATEST="${ECR_REGISTRY}/primary-markets/order-book-service:${ENVIRONMENT}"
+      docker build
+        --cache-from ${IMAGE_LATEST}
+        --build-arg BUILDKIT_INLINE_CACHE=1
+        --label "git-commit=${CI_COMMIT_SHA}"
+        -t ${IMAGE_TAG} -t ${IMAGE_LATEST}
+        services/order-book-service/
+      docker push ${IMAGE_TAG}
+      docker push ${IMAGE_LATEST}

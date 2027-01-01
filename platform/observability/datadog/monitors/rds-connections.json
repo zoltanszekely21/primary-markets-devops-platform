@@ -1,0 +1,32 @@
+{
+  "name": "[primary-markets][{{env.name}}] RDS connection count high",
+  "type": "metric alert",
+  "query": "avg(last_10m):avg:aws.rds.database_connections{dbinstanceidentifier:primary-markets-dev-postgres} > 80",
+  "message": "## RDS PostgreSQL Connection Count High\n\nThe `primary-markets-{{env.name}}-postgres` RDS instance has **{{value}} active connections** (warning: 60, critical: 80).\n\nAt ~100+ connections, PostgreSQL will begin refusing new connections, causing 500 errors from issuance-service.\n\n**Default max_connections for db.t3.medium: ~170**\n\n### Triage\n\n```sql\n-- Via kubectl exec into issuance-service pod:\nkubectl -n primary-markets exec -it deploy/issuance-service -- \\\n  psql \"$DATABASE_URL\" -c \"\n    SELECT state, wait_event_type, count(*)\n    FROM pg_stat_activity\n    WHERE datname='issuancedb'\n    GROUP BY state, wait_event_type\n    ORDER BY count DESC;\"\n```\n\n```bash\n# Check issuance-service pod count (each pod holds connection pool)\nkubectl -n primary-markets get pods -l app=issuance-service --no-headers | wc -l\n```\n\n### Mitigations\n\n**If connection pool leak (idle connections):**\n```sql\nSELECT pg_terminate_backend(pid)\nFROM pg_stat_activity\nWHERE datname='issuancedb'\n  AND state = 'idle'\n  AND query_start < now() - interval '10 minutes';\n```\n\n**If too many replicas:**\n```bash\nkubectl -n primary-markets patch hpa issuance-service-hpa \\\n  -p '{\"spec\":{\"maxReplicas\":3}}'\n```\n\n**If transient leak, restart pods:**\n```bash\nkubectl -n primary-markets rollout restart deploy/issuance-service\n```\n\n**Runbook:** docs/sre-ops/runbooks/rb-004-rds-connections.md\n\n@pagerduty-primary-markets-sev2 @slack-platform-alerts",
+  "tags": [
+    "project:primary-markets",
+    "env:dev",
+    "service:issuance-service",
+    "severity:sev2",
+    "component:rds",
+    "runbook:rb-004"
+  ],
+  "options": {
+    "thresholds": {
+      "critical": 80,
+      "warning": 60,
+      "critical_recovery": 60,
+      "warning_recovery": 45
+    },
+    "notify_no_data": true,
+    "no_data_timeframe": 10,
+    "evaluation_delay": 120,
+    "renotify_interval": 30,
+    "renotify_statuses": ["alert", "warn"],
+    "include_tags": true,
+    "require_full_window": false,
+    "new_group_delay": 0,
+    "notify_audit": false,
+    "timeout_h": 4
+  }
+}

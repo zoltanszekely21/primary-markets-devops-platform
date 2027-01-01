@@ -1,13 +1,32 @@
 {
-  "name": "[primary-markets][dev] API 5xx rate high",
+  "name": "[primary-markets][{{env.name}}] API 5xx error rate high",
   "type": "metric alert",
-  "query": "sum(last_5m):trace.http.request.errors{service:api-service,env:dev} / sum(last_5m):trace.http.request.hits{service:api-service,env:dev} * 100 > 2",
-  "message": "API 5xx error rate is above threshold.\n\nRunbook: docs/sre-ops/runbooks/rb-002-api-5xx.md",
-  "tags": ["project:primary-markets", "env:dev", "service:api-service", "severity:sev1"],
+  "query": "sum(last_5m):sum:trace.http.request.errors{service:api-gateway,env:dev}.as_rate() / sum:trace.http.request.hits{service:api-gateway,env:dev}.as_rate() * 100 > 1",
+  "message": "## API 5xx Error Rate High\n\nThe 5xx error rate for api-gateway has exceeded **{{threshold}}%** (current: **{{value}}%**).\n\n**Environment:** {{env.name}}\n**Service:** api-gateway\n**SLO Impact:** API Availability SLO (99.9% monthly)\n\n### Immediate Triage\n\n1. Check pod status:\n```\nkubectl -n primary-markets get pods -l app=api-gateway\nkubectl -n primary-markets get pods | grep -v Running\n```\n\n2. Check recent error logs:\n```\nkubectl -n primary-markets logs -l app=api-gateway --tail=200 --prefix\n```\n\n3. Check recent deploys (GitLab CI or Jenkins history)\n\n4. Check issuance-service health:\n```\nkubectl -n primary-markets get pods -l app=issuance-service\n```\n\n### Rollback if bad deploy\n```\nhelm history api-gateway -n primary-markets\nhelm rollback api-gateway 0 -n primary-markets --wait --timeout 5m\n```\n\n**Runbook:** docs/sre-ops/runbooks/rb-002-api-5xx.md\n\n@pagerduty-primary-markets-sev2 @slack-platform-alerts",
+  "tags": [
+    "project:primary-markets",
+    "env:dev",
+    "service:api-gateway",
+    "severity:sev2",
+    "runbook:rb-002",
+    "slo:api-availability"
+  ],
   "options": {
-    "thresholds": { "critical": 2 },
+    "thresholds": {
+      "critical": 1,
+      "warning": 0.5,
+      "critical_recovery": 0.5,
+      "warning_recovery": 0.25
+    },
     "notify_no_data": false,
     "evaluation_delay": 60,
-    "include_tags": true
-  }
+    "renotify_interval": 30,
+    "renotify_statuses": ["alert", "warn"],
+    "include_tags": true,
+    "require_full_window": false,
+    "new_group_delay": 60,
+    "notify_audit": false,
+    "timeout_h": 2
+  },
+  "_comment": "SEV1 escalation: if value > 5% for > 2 minutes, manually escalate to SEV1 per alerting-policy.md"
 }

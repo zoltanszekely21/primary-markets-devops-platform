@@ -1,0 +1,411 @@
+{
+  "title": "Primary Markets - API Service Golden Signals",
+  "description": "Golden signals dashboard for the Primary Markets API layer: request rate, error rate, latency (p50/p95/p99), saturation, pod scaling, top slow traces, and error logs. Reflects the four Google SRE golden signals adapted for the issuance platform.",
+  "layout_type": "ordered",
+  "is_read_only": false,
+  "template_variables": [
+    {
+      "name": "env",
+      "prefix": "env",
+      "available_values": ["dev", "staging", "prod"],
+      "default": "dev"
+    },
+    {
+      "name": "service",
+      "prefix": "service",
+      "available_values": ["api-gateway", "issuance-service", "order-book-service"],
+      "default": "api-gateway"
+    }
+  ],
+  "widgets": [
+    {
+      "id": 1,
+      "definition": {
+        "title": "Request Rate (requests/sec)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "query1",
+                "alias": "requests/sec"
+              }
+            ],
+            "queries": [
+              {
+                "name": "query1",
+                "data_source": "metrics",
+                "query": "sum:trace.http.request.hits{env:$env,service:$service}.as_rate()"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "dog_classic",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ],
+        "yaxis": {
+          "include_zero": true,
+          "label": "req/sec"
+        },
+        "markers": [
+          {
+            "value": "y > 0",
+            "display_type": "ok dashed",
+            "label": "traffic flowing"
+          }
+        ]
+      },
+      "layout": { "x": 0, "y": 0, "width": 6, "height": 3 }
+    },
+    {
+      "id": 2,
+      "definition": {
+        "title": "Error Rate % (5xx)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "query1 / query2 * 100",
+                "alias": "5xx error rate %"
+              }
+            ],
+            "queries": [
+              {
+                "name": "query1",
+                "data_source": "metrics",
+                "query": "sum:trace.http.request.errors{env:$env,service:$service}.as_rate()"
+              },
+              {
+                "name": "query2",
+                "data_source": "metrics",
+                "query": "sum:trace.http.request.hits{env:$env,service:$service}.as_rate()"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "warm",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ],
+        "yaxis": {
+          "include_zero": true,
+          "label": "%",
+          "min": "0",
+          "max": "10"
+        },
+        "markers": [
+          {
+            "value": "y = 1",
+            "display_type": "error dashed",
+            "label": "SEV2 threshold (1%)"
+          },
+          {
+            "value": "y = 5",
+            "display_type": "error solid",
+            "label": "SEV1 threshold (5%)"
+          }
+        ]
+      },
+      "layout": { "x": 6, "y": 0, "width": 6, "height": 3 }
+    },
+    {
+      "id": 3,
+      "definition": {
+        "title": "Latency — p50 / p95 / p99 (ms)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              { "formula": "query_p50", "alias": "p50 latency" },
+              { "formula": "query_p95", "alias": "p95 latency" },
+              { "formula": "query_p99", "alias": "p99 latency" }
+            ],
+            "queries": [
+              {
+                "name": "query_p50",
+                "data_source": "metrics",
+                "query": "p50:trace.http.request.duration{env:$env,service:$service}"
+              },
+              {
+                "name": "query_p95",
+                "data_source": "metrics",
+                "query": "p95:trace.http.request.duration{env:$env,service:$service}"
+              },
+              {
+                "name": "query_p99",
+                "data_source": "metrics",
+                "query": "p99:trace.http.request.duration{env:$env,service:$service}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "cool",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ],
+        "yaxis": {
+          "include_zero": true,
+          "label": "ms"
+        },
+        "markers": [
+          {
+            "value": "y = 300",
+            "display_type": "error dashed",
+            "label": "SLO threshold p95 (300ms)"
+          },
+          {
+            "value": "y = 500",
+            "display_type": "error solid",
+            "label": "p99 alert threshold (500ms)"
+          }
+        ]
+      },
+      "layout": { "x": 0, "y": 3, "width": 8, "height": 3 }
+    },
+    {
+      "id": 4,
+      "definition": {
+        "title": "Pod Count (Running Replicas)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "query_value",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "query1",
+                "alias": "running pods"
+              }
+            ],
+            "queries": [
+              {
+                "name": "query1",
+                "data_source": "metrics",
+                "query": "sum:kubernetes_state.deployment.replicas_available{kube_namespace:primary-markets,kube_deployment:$service,env:$env}",
+                "aggregator": "last"
+              }
+            ],
+            "response_format": "scalar",
+            "conditional_formats": [
+              {
+                "comparator": "<=",
+                "value": 1,
+                "palette": "red_on_white"
+              },
+              {
+                "comparator": "<=",
+                "value": 2,
+                "palette": "yellow_on_white"
+              },
+              {
+                "comparator": ">",
+                "value": 2,
+                "palette": "green_on_white"
+              }
+            ]
+          }
+        ],
+        "autoscale": false,
+        "precision": 0,
+        "text_align": "center",
+        "timeseries_background": {
+          "type": "area",
+          "yaxis": { "include_zero": true }
+        }
+      },
+      "layout": { "x": 8, "y": 3, "width": 2, "height": 3 }
+    },
+    {
+      "id": 5,
+      "definition": {
+        "title": "HPA Utilization (current / desired replicas)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              { "formula": "hpa_current", "alias": "current replicas" },
+              { "formula": "hpa_desired", "alias": "desired replicas" },
+              { "formula": "hpa_max", "alias": "max replicas" }
+            ],
+            "queries": [
+              {
+                "name": "hpa_current",
+                "data_source": "metrics",
+                "query": "avg:kubernetes_state.hpa.current_replicas{kube_namespace:primary-markets,env:$env,hpa:$service-hpa}"
+              },
+              {
+                "name": "hpa_desired",
+                "data_source": "metrics",
+                "query": "avg:kubernetes_state.hpa.desired_replicas{kube_namespace:primary-markets,env:$env,hpa:$service-hpa}"
+              },
+              {
+                "name": "hpa_max",
+                "data_source": "metrics",
+                "query": "avg:kubernetes_state.hpa.max_replicas{kube_namespace:primary-markets,env:$env,hpa:$service-hpa}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "purple",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ],
+        "yaxis": {
+          "include_zero": true,
+          "label": "replicas"
+        },
+        "markers": []
+      },
+      "layout": { "x": 10, "y": 3, "width": 2, "height": 3 }
+    },
+    {
+      "id": 6,
+      "definition": {
+        "title": "CPU Throttling % (Saturation)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "throttled / (throttled + unthrottled) * 100",
+                "alias": "CPU throttled %"
+              }
+            ],
+            "queries": [
+              {
+                "name": "throttled",
+                "data_source": "metrics",
+                "query": "sum:kubernetes.cpu.cfs.throttled_periods.total{kube_namespace:primary-markets,kube_deployment:$service,env:$env}"
+              },
+              {
+                "name": "unthrottled",
+                "data_source": "metrics",
+                "query": "sum:kubernetes.cpu.cfs.periods.total{kube_namespace:primary-markets,kube_deployment:$service,env:$env}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "orange",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ],
+        "yaxis": {
+          "include_zero": true,
+          "label": "%",
+          "min": "0",
+          "max": "100"
+        },
+        "markers": [
+          {
+            "value": "y = 50",
+            "display_type": "warning dashed",
+            "label": "50% throttle — investigate CPU limits"
+          }
+        ]
+      },
+      "layout": { "x": 0, "y": 6, "width": 6, "height": 3 }
+    },
+    {
+      "id": 7,
+      "definition": {
+        "title": "Top Slow Traces (p99 by Resource)",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "toplist",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "query1",
+                "limit": {
+                  "count": 10,
+                  "order": "desc"
+                },
+                "alias": "p99 duration (ms)"
+              }
+            ],
+            "queries": [
+              {
+                "name": "query1",
+                "data_source": "metrics",
+                "query": "p99:trace.http.request.duration{env:$env,service:$service} by {resource_name}",
+                "aggregator": "p99"
+              }
+            ],
+            "response_format": "scalar",
+            "sort": {
+              "count": 10,
+              "order_by": [
+                {
+                  "type": "formula",
+                  "index": 0,
+                  "order": "desc"
+                }
+              ]
+            }
+          }
+        ],
+        "style": {
+          "display": {
+            "type": "stacked",
+            "legend": "automatic"
+          },
+          "palette": "dog_classic"
+        }
+      },
+      "layout": { "x": 6, "y": 6, "width": 6, "height": 3 }
+    },
+    {
+      "id": 8,
+      "definition": {
+        "title": "Error Log Stream",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "log_stream",
+        "query": "env:$env service:$service status:error",
+        "columns": ["timestamp", "service", "trace_id", "message"],
+        "indexes": [],
+        "show_date_column": true,
+        "show_message_column": true,
+        "message_display": "expanded-md",
+        "sort": {
+          "column": "timestamp",
+          "order": "desc"
+        }
+      },
+      "layout": { "x": 0, "y": 9, "width": 12, "height": 4 }
+    }
+  ],
+  "tags": [
+    "project:primary-markets",
+    "team:platform-engineering",
+    "dashboard-type:golden-signals"
+  ]
+}

@@ -1,0 +1,38 @@
+title = "Primary Markets Gitleaks Config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "datadog-api-key"
+description = "Datadog API key"
+regex = '''(?i)(dd[_-]?api[_-]?key|datadog[_-]?key)['":\s=]+([a-f0-9]{32})'''
+tags = ["datadog", "api-key"]
+
+[[rules]]
+id = "aws-account-id-exposure"
+description = "AWS Account ID in config"
+regex = '''\b[0-9]{12}\b'''
+tags = ["aws"]
+[rules.allowlist]
+regexes = ['''REPLACE_ME''', '''example''', '''YOUR_ACCOUNT''']
+
+[[rules]]
+id = "db-password-env"
+description = "Database password in env"
+regex = '''(?i)(db[_-]?pass|database[_-]?password|postgres[_-]?pass)['":\s=]+[^\s'"]{8,}'''
+tags = ["database", "password"]
+
+[allowlist]
+description = "Global allowlist"
+paths = [
+  '''.gitleaks.toml''',
+  '''\.tfvars\.example$''',
+  '''REPLACE_ME''',
+]
+regexes = [
+  '''REPLACE_ME_''',
+  '''change-me''',
+  '''your-.*-here''',
+]
+commits = []

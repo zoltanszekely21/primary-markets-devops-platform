@@ -1,0 +1,31 @@
+{
+  "name": "[primary-markets][{{env.name}}] Node memory utilization high",
+  "type": "metric alert",
+  "query": "avg(last_10m):avg:kubernetes.memory.usage{cluster_name:primary-markets-dev-eks} by {host} / avg:kubernetes.memory.capacity{cluster_name:primary-markets-dev-eks} by {host} * 100 > 85",
+  "message": "## Node Memory Utilization High — Early Warning\n\nNode **{{host.name}}** in cluster `primary-markets-{{env.name}}-eks` is at **{{value}}% memory utilization**.\n\n**Warning threshold: 75% | Critical threshold: 85%**\n\nAt ~90-95%, the kubelet will begin evicting pods (BestEffort first, then Burstable). This is an early warning to allow proactive action.\n\n**Reference:** The 2026-03-15 SEV1 incident was caused by a Datadog agent memory leak reaching 3.8 GB on a single node. This monitor was added as a corrective action.\n\n### Triage\n\n```bash\n# Check node memory usage\nkubectl top nodes\n\n# Check which pods are using the most memory on this node\nkubectl top pods -A --sort-by=memory | head -20\n\n# Check for pods WITHOUT memory limits (these can grow unbounded)\nkubectl get pods -A -o json | jq '.items[] | select(.spec.containers[].resources.limits.memory == null) | .metadata.name'\n\n# Check node conditions\nkubectl describe node {{host.name}} | grep -A10 'Conditions:'\n\n# Check allocated resources vs capacity\nkubectl describe node {{host.name}} | grep -A10 'Allocated resources:'\n```\n\n### Actions\n\n**If a specific pod is growing unbounded:**\n```bash\n# Check if it has a memory limit\nkubectl -n <namespace> get pod <pod-name> -o jsonpath='{.spec.containers[*].resources}'\n\n# Set a memory limit if missing\nkubectl -n <namespace> set resources deploy/<name> --limits=memory=1Gi\n```\n\n**If node is under sustained pressure (> 85% for > 15 min):**\n```bash\n# Cordon to prevent new pods from scheduling on this node\nkubectl cordon {{host.name}}\n\n# Drain (cluster autoscaler will provision replacement)\nkubectl drain {{host.name}} --ignore-daemonsets --delete-emptydir-data --timeout=10m\n```\n\n**Runbook:** docs/sre-ops/runbooks/rb-003-pod-crashloop.md\n**Postmortem:** docs/sre-ops/incident-postmortems/2026-03-15-eks-node-pressure.md\n\n@slack-platform-alerts",
+  "tags": [
+    "project:primary-markets",
+    "env:dev",
+    "severity:sev3",
+    "component:infrastructure",
+    "runbook:rb-003"
+  ],
+  "options": {
+    "thresholds": {
+      "critical": 85,
+      "warning": 75,
+      "critical_recovery": 75,
+      "warning_recovery": 65
+    },
+    "notify_no_data": false,
+    "evaluation_delay": 60,
+    "renotify_interval": 60,
+    "renotify_statuses": ["alert"],
+    "include_tags": true,
+    "require_full_window": true,
+    "new_group_delay": 300,
+    "notify_audit": false,
+    "timeout_h": 4,
+    "_note": "SEV3 - Slack only. If utilization reaches 90%+ for 5+ minutes, consider manually escalating to SEV2 and paging on-call."
+  }
+}

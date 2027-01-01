@@ -1,0 +1,11 @@
+# Trivy CVE ignore list for primary-markets platform.
+# Document the reason and review date for each suppression.
+
+# CVE-2023-45853 - zlib heap overflow (python:3.12-slim base image)
+# Status: No fix available in base image; mitigated by non-root container execution
+# Review: 2026-06-01
+# CVE-2023-45853
+
+# Add suppressions here as needed following the pattern above.
+# All suppressions require: CVE ID, reason, and review date.
+# Unsuppressed CRITICAL/HIGH CVEs fail the CI pipeline.
